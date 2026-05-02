@@ -161,3 +161,21 @@ class LossComputer(nn.Module):
         # Combine classification and regression losses
         ret_loss = loss_cls + reg_loss
         return ret_loss
+
+class RefineAnchorLossComputer(nn.Module):
+    def __init__(self,config: TransfuserConfig):
+        self._config = config
+        super(RefineAnchorLossComputer, self).__init__()
+        self.reg_loss_weight = config.trajectory_reg_weight
+    def forward(self, poses_reg, targets, plan_anchor):
+        bs, num_mode, ts, d = poses_reg.shape
+
+        target_traj = targets["trajectory"]
+        dist = torch.linalg.norm(target_traj.unsqueeze(1)[...,:2] - plan_anchor, dim=-1)
+        dist = dist.mean(dim=-1)
+        mode_idx = torch.argmin(dist, dim=-1)
+        mode_idx = mode_idx[...,None,None,None].repeat(1,1,ts,d)
+        best_reg = torch.gather(poses_reg, 1, mode_idx).squeeze(1)
+
+        reg_loss = self.reg_loss_weight * F.l1_loss(best_reg, target_traj[...,:2])
+        return reg_loss

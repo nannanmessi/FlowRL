@@ -11,7 +11,7 @@ from diffusers.schedulers import DDIMScheduler
 from navsim.agents.diffusiondrive.modules.conditional_unet1d import ConditionalUnet1D,SinusoidalPosEmb
 import torch.nn.functional as F
 from navsim.agents.diffusiondrive.modules.blocks import linear_relu_ln,bias_init_with_prob, gen_sineembed_for_position, GridSampleCrossBEVAttention
-from navsim.agents.diffusiondrive.modules.multimodal_loss import LossComputer
+from navsim.agents.diffusiondrive.modules.multimodal_loss import LossComputer, RefineAnchorLossComputer
 from torch.nn import TransformerDecoder,TransformerDecoderLayer
 from typing import Any, List, Dict, Optional, Union
 class V2TransfuserModel(nn.Module):
@@ -85,6 +85,7 @@ class V2TransfuserModel(nn.Module):
             d_ffn=config.tf_d_ffn,
             d_model=config.tf_d_model,
             plan_anchor_path=config.plan_anchor_path,
+            eps=config.eps,
             config=config,
         )
         self.bev_proj = nn.Sequential(
@@ -379,10 +380,150 @@ class CustomTransformerDecoder(nn.Module):
             traj_points = poses_reg[...,:2].clone().detach()
         return poses_reg_list, poses_cls_list
 
+# zhangshengnan777-start
+class MotionPlanningRefinementModule(nn.Module):
+    def __init__(
+        self,
+        embed_dims=256,
+        ego_fut_ts=8,
+        ego_fut_mode=20,
+        if_zeroinit_reg=True,
+    ):
+        super(MotionPlanningRefinementModule, self).__init__()
+        self.embed_dims = embed_dims
+        self.ego_fut_ts = ego_fut_ts
+        self.ego_fut_mode = ego_fut_mode
+        self.refine_reg_branch = nn.Sequential(
+            nn.Linear(embed_dims, embed_dims),
+            nn.ReLU(),
+            nn.Linear(embed_dims, embed_dims),
+            nn.ReLU(),
+            nn.Linear(embed_dims, ego_fut_ts * 2),
+        )
+        self.if_zeroinit_reg = False
+
+        self.init_weight()
+
+    def init_weight(self):
+        if self.if_zeroinit_reg:
+            nn.init.constant_(self.refine_reg_branch[-1].weight, 0)
+            nn.init.constant_(self.refine_reg_branch[-1].bias, 0)
+
+    def forward(
+        self,
+        traj_feature,
+    ):
+        bs, ego_fut_mode, _ = traj_feature.shape
+
+        traj_feature = traj_feature.view(bs, ego_fut_mode,-1)
+        traj_delta = self.refine_reg_branch(traj_feature)
+        plan_reg = traj_delta.reshape(bs,ego_fut_mode, self.ego_fut_ts, 2)
+
+        return plan_reg
+# zhangshengnan777-end
+
+# zhangshengnan777-start
+class RefineAnchorDecoderLayer(nn.Module):
+    def __init__(self, 
+                 num_poses,
+                 d_model,
+                 d_ffn,
+                 config,
+                 ):
+        super().__init__()
+        self.dropout = nn.Dropout(0.1)
+        self.dropout1 = nn.Dropout(0.1)
+        self.dropout2 = nn.Dropout(0.1)
+        self.cross_bev_attention = GridSampleCrossBEVAttention(
+            config.tf_d_model,
+            config.tf_num_head,
+            num_points=num_poses,
+            config=config,
+            in_bev_dims=256,
+        )
+        self.cross_agent_attention = nn.MultiheadAttention(
+            config.tf_d_model,
+            config.tf_num_head,
+            dropout=config.tf_dropout,
+            batch_first=True,
+        )
+        self.cross_ego_attention = nn.MultiheadAttention(
+            config.tf_d_model,
+            config.tf_num_head,
+            dropout=config.tf_dropout,
+            batch_first=True,
+        )
+        self.ffn = nn.Sequential(
+            nn.Linear(config.tf_d_model, config.tf_d_ffn),
+            nn.ReLU(),
+            nn.Linear(config.tf_d_ffn, config.tf_d_model),
+        )
+        self.norm1 = nn.LayerNorm(config.tf_d_model)
+        self.norm2 = nn.LayerNorm(config.tf_d_model)
+
+        self.anchor_decoder = MotionPlanningRefinementModule(
+            embed_dims=config.tf_d_model,
+            ego_fut_ts=num_poses,
+            ego_fut_mode=20,
+        )
+
+    def forward(self, 
+                traj_feature, 
+                traj_points, 
+                bev_feature, 
+                bev_spatial_shape, 
+                agents_query, 
+                ego_query, 
+                time_embed, 
+                status_encoding,
+                global_img=None):
+        traj_feature = self.cross_bev_attention(traj_feature,traj_points,bev_feature,bev_spatial_shape)
+        traj_feature = traj_feature + self.dropout(self.cross_agent_attention(traj_feature, agents_query,agents_query)[0])
+
+        traj_feature = self.norm1(traj_feature)
+        traj_feature = traj_feature + self.dropout1(self.cross_ego_attention(traj_feature, ego_query,ego_query)[0])
+
+        traj_feature = self.norm2(traj_feature)
+        traj_feature = traj_feature + self.dropout2(self.ffn(traj_feature))
+
+        poses_reg = self.anchor_decoder(traj_feature)
+        poses_reg = poses_reg + traj_points
+
+        return poses_reg
+# zhangshengnan777-end
+
+# zhangshengnan777-start
+class RefineAnchorDecoder(nn.Module):
+    def __init__(
+        self, 
+        decoder_layer, 
+        num_layers,
+        norm=None,
+    ):
+        super().__init__()
+        torch._C._log_api_usage_once(f"torch.nn.modules.{self.__class__.__name__}")
+        self.layers = _get_clones(decoder_layer, num_layers)
+        self.num_layers = num_layers
+    
+    def forward(self, 
+                traj_feature, 
+                traj_points, 
+                bev_feature, 
+                bev_spatial_shape, 
+                agents_query, 
+                ego_query, 
+                status_encoding,
+                global_img=None):
+        init_traj_points = traj_points
+        for mod in self.layers:
+            poses_reg = mod(traj_feature, init_traj_points, bev_feature, bev_spatial_shape, agents_query, ego_query, status_encoding,global_img)
+        return poses_reg
+# zhangshengnan777-end
+
 class TrajectoryHead(nn.Module):
     """Trajectory prediction head."""
 
-    def __init__(self, num_poses: int, d_ffn: int, d_model: int, plan_anchor_path: str,config: TransfuserConfig):
+    def __init__(self, num_poses: int, d_ffn: int, d_model: int, plan_anchor_path: str, eps: float, config: TransfuserConfig):
         """
         Initializes trajectory head.
         :param num_poses: number of (x,y,θ) poses to predict
@@ -396,16 +537,9 @@ class TrajectoryHead(nn.Module):
         self._d_ffn = d_ffn
         self.diff_loss_weight = 2.0
         self.ego_fut_mode = 20
-
-        self.diffusion_scheduler = DDIMScheduler(
-            num_train_timesteps=1000,
-            beta_schedule="scaled_linear",
-            prediction_type="sample",
-        )
-
+        self.eps = eps
 
         plan_anchor = np.load(plan_anchor_path)
-
         self.plan_anchor = nn.Parameter(
             torch.tensor(plan_anchor, dtype=torch.float32),
             requires_grad=False,
@@ -421,6 +555,20 @@ class TrajectoryHead(nn.Module):
             nn.Linear(d_model * 4, d_model),
         )
 
+        # zhangshengnan777-start
+        self.refine_anchor_encoder = nn.Sequential(
+            *linear_relu_ln(d_model, 1, 1,512),
+            nn.Linear(d_model, d_model),
+        )
+        refine_anchor_decoder_layer = RefineAnchorDecoderLayer(
+            num_poses=num_poses,
+            d_model=d_model,
+            d_ffn=d_ffn,
+            config=config,
+        )
+        self.refine_anchor_decoder = RefineAnchorDecoder(refine_anchor_decoder_layer, 1)
+        # zhangshengnan777-end
+
         diff_decoder_layer = CustomTransformerDecoderLayer(
             num_poses=num_poses,
             d_model=d_model,
@@ -430,24 +578,68 @@ class TrajectoryHead(nn.Module):
         self.diff_decoder = CustomTransformerDecoder(diff_decoder_layer, 2)
 
         self.loss_computer = LossComputer(config)
+        self.refine_anchor_loss_computer = RefineAnchorLossComputer(config)
+
     def norm_odo(self, odo_info_fut):
         odo_info_fut_x = odo_info_fut[..., 0:1]
         odo_info_fut_y = odo_info_fut[..., 1:2]
         odo_info_fut_head = odo_info_fut[..., 2:3]
 
-        odo_info_fut_x = 2*(odo_info_fut_x + 1.2)/56.9 -1
-        odo_info_fut_y = 2*(odo_info_fut_y + 20)/46 -1
-        odo_info_fut_head = 2*(odo_info_fut_head + 2)/3.9 -1
+        odo_info_fut_x = odo_info_fut_x/50
+        odo_info_fut_y = odo_info_fut_y/20
+        odo_info_fut_head = odo_info_fut_head/1.57
         return torch.cat([odo_info_fut_x, odo_info_fut_y, odo_info_fut_head], dim=-1)
     def denorm_odo(self, odo_info_fut):
         odo_info_fut_x = odo_info_fut[..., 0:1]
         odo_info_fut_y = odo_info_fut[..., 1:2]
         odo_info_fut_head = odo_info_fut[..., 2:3]
 
-        odo_info_fut_x = (odo_info_fut_x + 1)/2 * 56.9 - 1.2
-        odo_info_fut_y = (odo_info_fut_y + 1)/2 * 46 - 20
-        odo_info_fut_head = (odo_info_fut_head + 1)/2 * 3.9 - 2
+        odo_info_fut_x = odo_info_fut_x * 50
+        odo_info_fut_y = odo_info_fut_y * 20
+        odo_info_fut_head = odo_info_fut_head * 1.57
         return torch.cat([odo_info_fut_x, odo_info_fut_y, odo_info_fut_head], dim=-1)
+
+    # zhangshengnan777-start
+    def grid_constructor(self, t, step_size):
+        start_time = t[0] # 0.6
+        end_time = t[-1] # 1.0
+
+        niters = torch.ceil((end_time - start_time) / step_size + 1).item()
+        t_infer = torch.arange(0, niters, dtype=t.dtype, device=t.device) * step_size + start_time
+        t_infer[-1] = t[-1]
+
+        return t_infer
+    # zhangshengnan777-end
+
+    # zhangshengnan777-start
+    def target_to_velocity(self, x_1, x_t, t):
+        alpha_t = t
+        sigma_t = 1 - alpha_t   
+        d_alpha_t = torch.ones_like(t,device=x_t.device)
+        d_sigma_t = -torch.ones_like(t,device=x_t.device)
+        a_t = d_sigma_t / sigma_t
+        b_t = (d_alpha_t * sigma_t - d_sigma_t * alpha_t) / sigma_t
+        return a_t * x_t + b_t * x_1
+    # zhangshengnan777-end
+
+    # zhangshengnan777-start
+    def step_func(self, t0, dt, t1, x1, xt):
+        half_dt = 0.5 * dt
+        f0 = self.target_to_velocity(x1, xt, t0)
+        x_mid = xt + f0 * half_dt
+        return dt * self.target_to_velocity(x1, x_mid, t0 + half_dt)
+    # zhangshengnan777-end
+
+    # zhangshengnan777-start
+    def _linear_interp(self, t0, t1, y0, y1, t):
+        if t == t0:
+            return y0
+        if t == t1:
+            return y1
+        slope = (t - t0) / (t1 - t0)
+        return y0 + slope * (y1 - y0)
+    # zhangshengnan777-end
+
     def forward(self, ego_query, agents_query, bev_feature,bev_spatial_shape,status_encoding, targets=None,global_img=None) -> Dict[str, torch.Tensor]:
         """Torch module forward pass."""
         if self.training:
@@ -459,67 +651,92 @@ class TrajectoryHead(nn.Module):
     def forward_train(self, ego_query,agents_query,bev_feature,bev_spatial_shape,status_encoding, targets=None,global_img=None) -> Dict[str, torch.Tensor]:
         bs = ego_query.shape[0]
         device = ego_query.device
-        # 1. add truncated noise to the plan anchor
-        plan_anchor = self.plan_anchor.unsqueeze(0).repeat(bs,1,1,1)
-        odo_info_fut = self.norm_odo(plan_anchor)
-        timesteps = torch.randint(
-            0, 50,
-            (bs,), device=device
-        )
-        noise = torch.randn(odo_info_fut.shape, device=device)
-        noisy_traj_points = self.diffusion_scheduler.add_noise(
-            original_samples=odo_info_fut,
-            noise=noise,
-            timesteps=timesteps,
-        ).float()
-        noisy_traj_points = torch.clamp(noisy_traj_points, min=-1, max=1)
-        noisy_traj_points = self.denorm_odo(noisy_traj_points)
 
-        ego_fut_mode = noisy_traj_points.shape[1]
-        # 2. proj noisy_traj_points to the query
-        traj_pos_embed = gen_sineembed_for_position(noisy_traj_points,hidden_dim=64)
-        traj_pos_embed = traj_pos_embed.flatten(-2)
-        traj_feature = self.plan_anchor_encoder(traj_pos_embed)
-        traj_feature = traj_feature.view(bs,ego_fut_mode,-1)
-        # 3. embed the timesteps
+        # zhangshengnan777-start
+        # 1. Refine the plan anchor 
+        plan_anchor = self.plan_anchor.unsqueeze(0).repeat(bs,1,1,1) # 64,20,8,2
+        traj_anchor_pos_embed = gen_sineembed_for_position(plan_anchor,hidden_dim=64) # 64,20,8,64
+        traj_anchor_pos_embed = traj_anchor_pos_embed.flatten(-2) # 64,20,512
+        traj_anchor_feature = self.refine_anchor_encoder(traj_anchor_pos_embed) # 64,20,256
+        traj_anchor_feature = traj_anchor_feature.view(bs,self.ego_fut_mode,-1) # 64,20,256
+        refine_plan_anchor = self.refine_anchor_decoder(traj_anchor_feature, plan_anchor, bev_feature, bev_spatial_shape, agents_query, ego_query, status_encoding,global_img) # 64,20,8,2
+        B, M, P, D = refine_plan_anchor.shape
+
+        # zhangshengnan777-start
+        # 2. add noise to the refine plan anchor
+        odo_info_fut = self.norm_odo(refine_plan_anchor) # 64,20,8,2
+        timesteps = torch.rand(B, device=device) * (1 - self.eps) + self.eps
+        t = timesteps.view(-1, 1, 1, 1).expand(B, M, P, D)
+        alpha_t = t
+        sigma_t = 1 - alpha_t
+        noise = torch.randn_like(odo_info_fut, device=device)
+        noisy_traj_points = alpha_t * odo_info_fut + sigma_t * noise
+        noisy_traj_points = torch.clamp(noisy_traj_points, min=-1, max=1)
+        noisy_traj_points = self.denorm_odo(noisy_traj_points) # 64,20,8,2
+        # zhangshengnan777-end
+
+        ego_fut_mode = noisy_traj_points.shape[1] # 20
+        # 3. proj noisy_traj_points to the query
+        traj_pos_embed = gen_sineembed_for_position(noisy_traj_points,hidden_dim=64) # 64,20,8,64
+        traj_pos_embed = traj_pos_embed.flatten(-2) # 64,20,512
+        traj_feature = self.plan_anchor_encoder(traj_pos_embed) # 64,20,256
+        traj_feature = traj_feature.view(bs,ego_fut_mode,-1) # 64,20,256
+        # 4. embed the timesteps
         time_embed = self.time_mlp(timesteps)
         time_embed = time_embed.view(bs,1,-1)
 
-
-        # 4. begin the stacked decoder
+        # 5. begin the stacked decoder
         poses_reg_list, poses_cls_list = self.diff_decoder(traj_feature, noisy_traj_points, bev_feature, bev_spatial_shape, agents_query, ego_query, time_embed, status_encoding,global_img)
 
         trajectory_loss_dict = {}
         ret_traj_loss = 0
+        # zhangshengnan777-start
+        refine_anchor_loss = self.refine_anchor_loss_computer(refine_plan_anchor, targets, plan_anchor)
+        ret_traj_loss += refine_anchor_loss
+        # zhangshengnan777-end
         for idx, (poses_reg, poses_cls) in enumerate(zip(poses_reg_list, poses_cls_list)):
             trajectory_loss = self.loss_computer(poses_reg, poses_cls, targets, plan_anchor)
             trajectory_loss_dict[f"trajectory_loss_{idx}"] = trajectory_loss
             ret_traj_loss += trajectory_loss
-
         mode_idx = poses_cls_list[-1].argmax(dim=-1)
         mode_idx = mode_idx[...,None,None,None].repeat(1,1,self._num_poses,3)
         best_reg = torch.gather(poses_reg_list[-1], 1, mode_idx).squeeze(1)
         return {"trajectory": best_reg,"trajectory_loss":ret_traj_loss,"trajectory_loss_dict":trajectory_loss_dict}
 
     def forward_test(self, ego_query,agents_query,bev_feature,bev_spatial_shape,status_encoding,global_img) -> Dict[str, torch.Tensor]:
-        step_num = 2
         bs = ego_query.shape[0]
         device = ego_query.device
-        self.diffusion_scheduler.set_timesteps(1000, device)
-        step_ratio = 20 / step_num
-        roll_timesteps = (np.arange(0, step_num) * step_ratio).round()[::-1].copy().astype(np.int64)
-        roll_timesteps = torch.from_numpy(roll_timesteps).to(device)
 
-
-        # 1. add truncated noise to the plan anchor
+        # zhangshengnan777-start
+        # 1. Refine the plan anchor
         plan_anchor = self.plan_anchor.unsqueeze(0).repeat(bs,1,1,1)
-        img = self.norm_odo(plan_anchor)
-        noise = torch.randn(img.shape, device=device)
-        trunc_timesteps = torch.ones((bs,), device=device, dtype=torch.long) * 8
-        img = self.diffusion_scheduler.add_noise(original_samples=img, noise=noise, timesteps=trunc_timesteps)
-        noisy_trajs = self.denorm_odo(img)
+        traj_anchor_pos_embed = gen_sineembed_for_position(plan_anchor,hidden_dim=64) # 64,20,8,64
+        traj_anchor_pos_embed = traj_anchor_pos_embed.flatten(-2) # 64,20,512
+        traj_anchor_feature = self.refine_anchor_encoder(traj_anchor_pos_embed) # 64,20,256
+        traj_anchor_feature = traj_anchor_feature.view(bs,self.ego_fut_mode,-1) # 64,20,256
+        refine_plan_anchor = self.refine_anchor_decoder(traj_anchor_feature, plan_anchor, bev_feature, bev_spatial_shape, agents_query, ego_query, status_encoding,global_img) # 64,20,8,2
+        B, M, P, D = refine_plan_anchor.shape
+        # zhangshengnan777-end
+
+        # zhangshengnan777-start
+        # 2. add noise to the refine plan anchor
+        img = self.norm_odo(refine_plan_anchor) # 64,20,28,2
+        trunc_timesteps = torch.ones((bs,), device=device, dtype=torch.long) * 0.6
+        t = trunc_timesteps.view(-1,1,1,1).expand(B, M, P, D)
+        alpha_t = t
+        sigma_t = 1 - alpha_t
+        noise = torch.randn_like(img, device=device)
+        img = alpha_t * img + sigma_t * noise
+        # zhangshengnan777-end
+
+        # zhangshengnan777-start
+        step_size = 0.2
+        time_grid = torch.tensor([0.6, 1.0], device=device)
+        time_grid = self.grid_constructor(time_grid, step_size) # [0.6, 0.8, 1.0]
+        # zhangshengnan777-end
+
         ego_fut_mode = img.shape[1]
-        for k in roll_timesteps[:]:
+        for t0, t1 in zip(time_grid[:-1], time_grid[1:]):
             x_boxes = torch.clamp(img, min=-1, max=1)
             noisy_traj_points = self.denorm_odo(x_boxes)
 
@@ -529,7 +746,8 @@ class TrajectoryHead(nn.Module):
             traj_feature = self.plan_anchor_encoder(traj_pos_embed)
             traj_feature = traj_feature.view(bs,ego_fut_mode,-1)
 
-            timesteps = k
+            dt = t1 - t0
+            timesteps = t0
             if not torch.is_tensor(timesteps):
                 # TODO: this requires sync between CPU and GPU. So try to pass timesteps as tensors if you can
                 timesteps = torch.tensor([timesteps], dtype=torch.long, device=img.device)
@@ -547,11 +765,9 @@ class TrajectoryHead(nn.Module):
             poses_cls = poses_cls_list[-1]
             x_start = poses_reg[...,:2]
             x_start = self.norm_odo(x_start)
-            img = self.diffusion_scheduler.step(
-                model_output=x_start,
-                timestep=k,
-                sample=img
-            ).prev_sample
+            d_x = self.step_func(t0, dt, t1, x_start, x_boxes)
+            img = x_boxes + d_x
+
         mode_idx = poses_cls.argmax(dim=-1)
         mode_idx = mode_idx[...,None,None,None].repeat(1,1,self._num_poses,3)
         best_reg = torch.gather(poses_reg, 1, mode_idx).squeeze(1)

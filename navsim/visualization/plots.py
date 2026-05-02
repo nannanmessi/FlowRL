@@ -6,10 +6,27 @@ from PIL import Image
 import matplotlib.pyplot as plt
 
 from navsim.agents.abstract_agent import AbstractAgent
-from navsim.common.dataclasses import Scene
+from navsim.common.dataclasses import Scene, Trajectory
 from navsim.visualization.config import BEV_PLOT_CONFIG, TRAJECTORY_CONFIG, CAMERAS_PLOT_CONFIG
 from navsim.visualization.bev import add_configured_bev_on_ax, add_trajectory_to_bev_ax
 from navsim.visualization.camera import add_annotations_to_camera_ax, add_lidar_to_camera_ax, add_camera_ax
+
+# zhangshengnan777
+def plot_bev_with_traj(scene: Scene, trajectory: Trajectory) -> Tuple[plt.Figure, plt.Axes]:
+    """
+    Plots trajectory in birds-eye-view visualization
+    :param scene: navsim scene dataclass
+    :param trajectory: list of trajectory points
+    :return: figure and ax object of matplotlib
+    """
+    frame_idx = scene.scene_metadata.num_history_frames - 1
+    fig, ax = plt.subplots(1, 1, figsize=BEV_PLOT_CONFIG["figure_size"])
+    add_configured_bev_on_ax(ax, scene.map_api, scene.frames[frame_idx])
+    add_trajectory_to_bev_ax(ax, trajectory, TRAJECTORY_CONFIG["agent"])
+    configure_bev_ax(ax)
+    configure_ax(ax)
+
+    return fig, ax
 
 
 def configure_bev_ax(ax: plt.Axes) -> plt.Axes:

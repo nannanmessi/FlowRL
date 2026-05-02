@@ -26,6 +26,31 @@ from navsim.planning.simulation.planner.pdm_planner.simulation.pdm_simulator imp
 from navsim.planning.simulation.planner.pdm_planner.scoring.pdm_scorer import PDMScorer
 from navsim.planning.metric_caching.metric_cache import MetricCache
 
+# zhangshengnan777
+# from typing import Any, Callable, List, Tuple
+# import io
+
+# from tqdm import tqdm
+# from PIL import Image
+# import matplotlib.pyplot as plt
+
+# import os
+# from pathlib import Path
+
+# import hydra
+# from hydra.utils import instantiate
+# import numpy as np
+# import matplotlib.pyplot as plt
+
+# from navsim.visualization.plots import plot_bev_with_agent
+# from navsim.agents.abstract_agent import AbstractAgent
+# from navsim.common.dataclasses import Scene
+# from navsim.visualization.config import BEV_PLOT_CONFIG, TRAJECTORY_CONFIG, CAMERAS_PLOT_CONFIG
+# from navsim.visualization.bev import add_configured_bev_on_ax, add_trajectory_to_bev_ax
+# from navsim.visualization.camera import add_annotations_to_camera_ax, add_lidar_to_camera_ax, add_camera_ax
+# from navsim.visualization.plots import plot_bev_with_traj
+# zhangshengnan777
+
 logger = logging.getLogger(__name__)
 
 CONFIG_PATH = "config/pdm_scoring"
@@ -77,11 +102,16 @@ def run_pdm_score(args: List[Dict[str, Union[List[str], DictConfig]]]) -> List[D
                 metric_cache: MetricCache = pickle.load(f)
 
             agent_input = scene_loader.get_agent_input_from_token(token)
+            # scene = scene_loader.get_scene_from_token(token)
             if agent.requires_scene:
                 scene = scene_loader.get_scene_from_token(token)
                 trajectory = agent.compute_trajectory(agent_input, scene)
             else:
                 trajectory = agent.compute_trajectory(agent_input)
+
+            # zhangshengnan777
+            # fig, ax = plot_bev_with_traj(scene, trajectory)
+            # plt.savefig(f'./visualization/bev_trajectory_{token}.png') 
 
             pdm_result = pdm_score(
                 metric_cache=metric_cache,

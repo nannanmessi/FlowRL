@@ -15,8 +15,9 @@ class TransfuserConfig:
 
     image_architecture: str = "resnet34"
     lidar_architecture: str = "resnet34"
-    bkb_path: str = "/home/users/bencheng.liao/.cache/huggingface/hub/checkpoints/resnet34.a1_in1k/pytorch_model.bin"
-    plan_anchor_path: str = "/home/users/bencheng.liao/PlanWrapper/playground/visualization/kmeans_navsim_traj_20.npy"
+    bkb_path: str = "/home/nannan/FlowRL/resnet34/pytorch_model.bin"
+    plan_anchor_path: str = "/home/nannan/FlowRL/kmeans_navsim_traj_20.npy"
+    eps: float = 1e-3
 
     latent: bool = False
     latent_rad_thresh: float = 4 * np.pi / 9
@@ -81,7 +82,7 @@ class TransfuserConfig:
     # loss weights
     trajectory_weight: float = 12.0
     trajectory_cls_weight: float = 10.0
-    trajectory_reg_weight: float = 8.0
+    trajectory_reg_weight: float = 1.0
     diff_loss_weight: float = 20.0
     agent_class_weight: float = 10.0
     agent_box_weight: float = 1.0

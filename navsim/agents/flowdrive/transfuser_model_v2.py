@@ -631,16 +631,6 @@ class TrajectoryHead(nn.Module):
         return dt * self.target_to_velocity(x1, x_mid, t0 + half_dt)
     # zhangshengnan777-end
 
-    # zhangshengnan777-start
-    def _linear_interp(self, t0, t1, y0, y1, t):
-        if t == t0:
-            return y0
-        if t == t1:
-            return y1
-        slope = (t - t0) / (t1 - t0)
-        return y0 + slope * (y1 - y0)
-    # zhangshengnan777-end
-
     def forward(self, ego_query, agents_query, bev_feature,bev_spatial_shape,status_encoding, targets=None,global_img=None) -> Dict[str, torch.Tensor]:
         """Torch module forward pass."""
         if self.training:

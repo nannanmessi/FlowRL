@@ -20,7 +20,7 @@ python /home/nannan/FlowRL/navsim/planning/script/run_training.py \
         experiment_name=training_flowrl_agent  \
         train_test_split=navtrain  \
         split=trainval   \
-        trainer.params.max_epochs=100 \
+        trainer.params.max_epochs=105 \
         cache_path="${NAVSIM_EXP_ROOT}/training_cache/" \
         use_cache_without_dataset=True  \
         force_cache_computation=False 
@@ -33,7 +33,7 @@ python /home/nannan/FlowRL/navsim/planning/script/run_pdm_score.py \
         train_test_split=navtest \
         agent=flow_rl_agent \
         worker=ray_distributed \
-        agent.checkpoint_path=/home/nannan/DiffusionDrive/ckpts/diffusiondrive_navsim_88p1_PDMS \
-        experiment_name=diffusiondrive_agent_eval
+        agent.checkpoint_path=/home/nannan/FlowRL/ckpts/epoch_104_step_139650_ckpt \
+        experiment_name=flowrl_agent_eval
 ```
 

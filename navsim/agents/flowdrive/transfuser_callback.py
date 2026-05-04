@@ -13,8 +13,8 @@ from nuplan.common.actor_state.oriented_box import OrientedBox
 from nuplan.common.actor_state.state_representation import StateSE2
 from nuplan.common.maps.abstract_map import SemanticMapLayer
 
-from navsim.agents.diffusiondrive.transfuser_features import BoundingBox2DIndex
-from navsim.agents.diffusiondrive.transfuser_config import TransfuserConfig
+from navsim.agents.flowdrive.transfuser_features import BoundingBox2DIndex
+from navsim.agents.flowdrive.transfuser_config import TransfuserConfig
 from navsim.visualization.config import MAP_LAYER_CONFIG, AGENT_CONFIG
 
 

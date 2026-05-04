@@ -7,16 +7,16 @@ from torch.optim.lr_scheduler import LRScheduler
 import pytorch_lightning as pl
 
 from navsim.agents.abstract_agent import AbstractAgent
-from navsim.agents.diffusiondrive.transfuser_config import TransfuserConfig
+from navsim.agents.flowdrive.transfuser_config import TransfuserConfig
 
-from navsim.agents.diffusiondrive.transfuser_model_v2 import V2TransfuserModel as TransfuserModel
+from navsim.agents.flowdrive.transfuser_model_v2 import V2TransfuserModel as TransfuserModel
 
-from navsim.agents.diffusiondrive.transfuser_callback import TransfuserCallback 
-from navsim.agents.diffusiondrive.transfuser_loss import transfuser_loss
-from navsim.agents.diffusiondrive.transfuser_features import TransfuserFeatureBuilder, TransfuserTargetBuilder
+from navsim.agents.flowdrive.transfuser_callback import TransfuserCallback 
+from navsim.agents.flowdrive.transfuser_loss import transfuser_loss
+from navsim.agents.flowdrive.transfuser_features import TransfuserFeatureBuilder, TransfuserTargetBuilder
 from navsim.common.dataclasses import SensorConfig
 from navsim.planning.training.abstract_feature_target_builder import AbstractFeatureBuilder, AbstractTargetBuilder
-from navsim.agents.diffusiondrive.modules.scheduler import WarmupCosLR
+from navsim.agents.flowdrive.modules.scheduler import WarmupCosLR
 from omegaconf import DictConfig, OmegaConf, open_dict
 import torch.optim as optim
 from navsim.common.dataclasses import AgentInput, Trajectory, SensorConfig

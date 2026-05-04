@@ -3,17 +3,18 @@ import numpy as np
 import torch
 import torch.nn as nn
 import copy
-from navsim.agents.diffusiondrive.transfuser_config import TransfuserConfig
-from navsim.agents.diffusiondrive.transfuser_backbone import TransfuserBackbone
-from navsim.agents.diffusiondrive.transfuser_features import BoundingBox2DIndex
+from navsim.agents.flowdrive.transfuser_config import TransfuserConfig
+from navsim.agents.flowdrive.transfuser_backbone import TransfuserBackbone
+from navsim.agents.flowdrive.transfuser_features import BoundingBox2DIndex
 from navsim.common.enums import StateSE2Index
 from diffusers.schedulers import DDIMScheduler
-from navsim.agents.diffusiondrive.modules.conditional_unet1d import ConditionalUnet1D,SinusoidalPosEmb
+from navsim.agents.flowdrive.modules.conditional_unet1d import ConditionalUnet1D,SinusoidalPosEmb
 import torch.nn.functional as F
-from navsim.agents.diffusiondrive.modules.blocks import linear_relu_ln,bias_init_with_prob, gen_sineembed_for_position, GridSampleCrossBEVAttention
-from navsim.agents.diffusiondrive.modules.multimodal_loss import LossComputer, RefineAnchorLossComputer
+from navsim.agents.flowdrive.modules.blocks import linear_relu_ln,bias_init_with_prob, gen_sineembed_for_position, GridSampleCrossBEVAttention
+from navsim.agents.flowdrive.modules.multimodal_loss import LossComputer, RefineAnchorLossComputer
 from torch.nn import TransformerDecoder,TransformerDecoderLayer
 from typing import Any, List, Dict, Optional, Union
+import math
 class V2TransfuserModel(nn.Module):
     """Torch module for Transfuser."""
 
@@ -601,7 +602,7 @@ class TrajectoryHead(nn.Module):
 
     # zhangshengnan777-start
     def grid_constructor(self, t, step_size):
-        start_time = t[0] # 0.6
+        start_time = t[0] # 0.x
         end_time = t[-1] # 1.0
 
         niters = torch.ceil((end_time - start_time) / step_size + 1).item()
@@ -623,7 +624,7 @@ class TrajectoryHead(nn.Module):
     # zhangshengnan777-end
 
     # zhangshengnan777-start
-    def step_func(self, t0, dt, t1, x1, xt):
+    def generate_func(self, t0, dt, t1, x1, xt):
         half_dt = 0.5 * dt
         f0 = self.target_to_velocity(x1, xt, t0)
         x_mid = xt + f0 * half_dt
@@ -721,7 +722,7 @@ class TrajectoryHead(nn.Module):
         # zhangshengnan777-start
         # 2. add noise to the refine plan anchor
         img = self.norm_odo(refine_plan_anchor) # 64,20,28,2
-        trunc_timesteps = torch.ones((bs,), device=device, dtype=torch.long) * 0.6
+        trunc_timesteps = torch.ones((bs,), device=device, dtype=torch.long) * 0.2
         t = trunc_timesteps.view(-1,1,1,1).expand(B, M, P, D)
         alpha_t = t
         sigma_t = 1 - alpha_t
@@ -731,8 +732,8 @@ class TrajectoryHead(nn.Module):
 
         # zhangshengnan777-start
         step_size = 0.2
-        time_grid = torch.tensor([0.6, 1.0], device=device)
-        time_grid = self.grid_constructor(time_grid, step_size) # [0.6, 0.8, 1.0]
+        time_grid = torch.tensor([0.2, 1.0], device=device)
+        time_grid = self.grid_constructor(time_grid, step_size)
         # zhangshengnan777-end
 
         ego_fut_mode = img.shape[1]
@@ -765,10 +766,45 @@ class TrajectoryHead(nn.Module):
             poses_cls = poses_cls_list[-1]
             x_start = poses_reg[...,:2]
             x_start = self.norm_odo(x_start)
-            d_x = self.step_func(t0, dt, t1, x_start, x_boxes)
-            img = x_boxes + d_x
+            d_x = self.generate_func(t0, dt, t1, x_start, img)
+            img = img + d_x
+
+        denorm_poses_reg = self.denorm_odo(img) # bs,20,8,2
+        denorm_poses_reg_head = self.bezier_xyyaw(denorm_poses_reg)
 
         mode_idx = poses_cls.argmax(dim=-1)
         mode_idx = mode_idx[...,None,None,None].repeat(1,1,self._num_poses,3)
-        best_reg = torch.gather(poses_reg, 1, mode_idx).squeeze(1)
+        best_reg = torch.gather(denorm_poses_reg_head, 1, mode_idx).squeeze(1)
         return {"trajectory": best_reg}
+
+    def bezier_xyyaw(self, xy8: torch.Tensor) -> torch.Tensor:
+        assert xy8.shape[-2:] == (8, 2), "Input must be (B,G,8,2)"
+        B, G, _, _ = xy8.shape
+        device, dtype = xy8.device, xy8.dtype
+
+        origin = torch.zeros_like(xy8[..., :1, :])      # (B,G,1,2)
+        ctrl   = torch.cat([origin, xy8], dim=-2)       # (B,G,9,2)
+        n      = ctrl.shape[-2] - 1                     # 8 阶 Bézier
+
+        delta = ctrl[..., 1:, :] - ctrl[..., :-1, :]
+
+        binom = torch.tensor(
+            [math.comb(n - 1, i) for i in range(n)],
+            device=device, dtype=dtype
+        )
+
+        t = torch.arange(1, n + 1, device=device, dtype=dtype) / n
+
+        t_pow   = t.view(-1, 1) ** torch.arange(0, n,     device=device, dtype=dtype)
+        one_pow = (1 - t).view(-1, 1) ** torch.arange(n-1, -1, -1, device=device, dtype=dtype)
+        basis   = binom * t_pow * one_pow
+
+        delta_exp = delta.unsqueeze(2)                  # (B,G,1,8,2)
+        basis_exp = basis.view(1, 1, 8, 8, 1)           # (1,1,8,8,1)
+
+        deriv = n * (delta_exp * basis_exp).sum(dim=3)  # (B,G,8,2)
+
+        dx, dy = deriv[..., 0], deriv[..., 1]
+        yaw = torch.atan2(dy, dx).unsqueeze(-1)         # (B,G,8,1)
+
+        return torch.cat([xy8, yaw], dim=-1)            # (B,G,8,3)

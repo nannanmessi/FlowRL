@@ -782,29 +782,27 @@ class TrajectoryHead(nn.Module):
         B, G, _, _ = xy8.shape
         device, dtype = xy8.device, xy8.dtype
 
-        origin = torch.zeros_like(xy8[..., :1, :])      # (B,G,1,2)
-        ctrl   = torch.cat([origin, xy8], dim=-2)       # (B,G,9,2)
-        n      = ctrl.shape[-2] - 1                     # 8 阶 Bézier
+        origin = torch.zeros_like(xy8[..., :1, :]) 
+        ctrl   = torch.cat([origin, xy8], dim=-2) 
+        n      = ctrl.shape[-2] - 1 
 
         delta = ctrl[..., 1:, :] - ctrl[..., :-1, :]
-
         binom = torch.tensor(
             [math.comb(n - 1, i) for i in range(n)],
             device=device, dtype=dtype
         )
 
         t = torch.arange(1, n + 1, device=device, dtype=dtype) / n
-
         t_pow   = t.view(-1, 1) ** torch.arange(0, n,     device=device, dtype=dtype)
         one_pow = (1 - t).view(-1, 1) ** torch.arange(n-1, -1, -1, device=device, dtype=dtype)
         basis   = binom * t_pow * one_pow
 
-        delta_exp = delta.unsqueeze(2)                  # (B,G,1,8,2)
-        basis_exp = basis.view(1, 1, 8, 8, 1)           # (1,1,8,8,1)
+        delta_exp = delta.unsqueeze(2)
+        basis_exp = basis.view(1, 1, 8, 8, 1)
 
-        deriv = n * (delta_exp * basis_exp).sum(dim=3)  # (B,G,8,2)
+        deriv = n * (delta_exp * basis_exp).sum(dim=3)
 
         dx, dy = deriv[..., 0], deriv[..., 1]
-        yaw = torch.atan2(dy, dx).unsqueeze(-1)         # (B,G,8,1)
+        yaw = torch.atan2(dy, dx).unsqueeze(-1)
 
-        return torch.cat([xy8, yaw], dim=-1)            # (B,G,8,3)
+        return torch.cat([xy8, yaw], dim=-1)

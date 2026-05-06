@@ -5,6 +5,10 @@ import torch.nn as nn
 from torch.optim import Optimizer
 from torch.optim.lr_scheduler import LRScheduler
 import pytorch_lightning as pl
+import copy
+import matplotlib.pyplot as plt
+import os
+import matplotlib.cm as cm
 
 from navsim.agents.abstract_agent import AbstractAgent
 from navsim.agents.flowdrive.transfuser_config import TransfuserConfig
@@ -20,6 +24,10 @@ from navsim.agents.flowdrive.modules.scheduler import WarmupCosLR
 from omegaconf import DictConfig, OmegaConf, open_dict
 import torch.optim as optim
 from navsim.common.dataclasses import AgentInput, Trajectory, SensorConfig
+import torch.nn.functional as F
+import numpy as np
+import re
+
 def build_from_configs(obj, cfg: DictConfig, **kwargs):
     if cfg is None:
         return None
@@ -28,6 +36,7 @@ def build_from_configs(obj, cfg: DictConfig, **kwargs):
         OmegaConf.set_struct(cfg, False)
     type = cfg.pop('type')
     return getattr(obj, type)(**cfg, **kwargs)
+
 
 class TransfuserAgent(AbstractAgent):
     """Agent interface for TransFuser baseline."""
@@ -48,33 +57,35 @@ class TransfuserAgent(AbstractAgent):
 
         self._config = config
         self._lr = lr
-
         self._checkpoint_path = checkpoint_path
         self._transfuser_model = TransfuserModel(config)
+        for name, param in self._transfuser_model.named_parameters():
+            if not name.startswith("_trajectory_head"):
+                param.requires_grad = False
+        for name, module in self._transfuser_model.named_modules():
+            if name and not name.startswith("_trajectory_head"):
+                module.eval()
+        self._transfuser_model._trajectory_head.train()
         self.init_from_pretrained()
 
     def init_from_pretrained(self):
-        # import ipdb; ipdb.set_trace()
         if self._checkpoint_path:
-            if torch.cuda.is_available():
-                checkpoint = torch.load(self._checkpoint_path)
-            else:
-                checkpoint = torch.load(self._checkpoint_path, map_location=torch.device('cpu'))
+            checkpoint = torch.load(self._checkpoint_path, map_location=torch.device('cpu'))
             
             state_dict = checkpoint['state_dict']
             
             # Remove 'agent.' prefix from keys if present
             state_dict = {k.replace('agent.', ''): v for k, v in state_dict.items()}
-            
             # Load state dict and get info about missing and unexpected keys
             missing_keys, unexpected_keys = self.load_state_dict(state_dict, strict=False)
-            
             if missing_keys:
                 print(f"Missing keys when loading pretrained weights: {missing_keys}")
             if unexpected_keys:
                 print(f"Unexpected keys when loading pretrained weights: {unexpected_keys}")
+        
         else:
             print("No checkpoint path provided. Initializing from scratch.")
+
     def name(self) -> str:
         """Inherited, see superclass."""
         return self.__class__.__name__
@@ -102,10 +113,10 @@ class TransfuserAgent(AbstractAgent):
         """Inherited, see superclass."""
         return [TransfuserFeatureBuilder(config=self._config)]
 
-    def forward(self, features: Dict[str, torch.Tensor], targets: Dict[str, torch.Tensor]=None) -> Dict[str, torch.Tensor]:
+    def forward(self, features: Dict[str, torch.Tensor], targets: Dict[str, torch.Tensor]=None, metric_cache=None, token=None) -> Dict[str, torch.Tensor]:
         """Inherited, see superclass."""
-        return self._transfuser_model(features,targets=targets)
-        
+        return self._transfuser_model(features, targets=targets, eta=0.3, metric_cache=metric_cache, cal_pdm=True, token=token)
+
     def compute_loss(
         self,
         features: Dict[str, torch.Tensor],
@@ -113,7 +124,13 @@ class TransfuserAgent(AbstractAgent):
         predictions: Dict[str, torch.Tensor],
     ) -> torch.Tensor:
         """Inherited, see superclass."""
-        return transfuser_loss(targets, predictions, self._config)
+        loss = predictions['loss']
+        reward = predictions['reward']
+        sub_rewards = predictions.get('sub_rewards', None)
+        loss_dict = {'loss': loss, 'reward':reward}
+        if sub_rewards is not None:
+            loss_dict.update(sub_rewards) # add sub rewards to loss_dict if available
+        return loss_dict
 
     def get_optimizers(self) -> Union[Optimizer, Dict[str, Union[Optimizer, LRScheduler]]]:
         """Inherited, see superclass."""
@@ -125,7 +142,6 @@ class TransfuserAgent(AbstractAgent):
         return {'optimizer': optimizer, 'lr_scheduler': scheduler}
 
     def get_coslr_optimizers(self):
-        # import ipdb; ipdb.set_trace()
         optimizer_cfg = dict(type=self._config.optimizer_type, 
                             lr=self._lr, 
                             weight_decay=self._config.weight_decay,
@@ -170,9 +186,9 @@ class TransfuserAgent(AbstractAgent):
         scheduler = WarmupCosLR(
             optimizer=optimizer,
             lr=self._lr,
-            min_lr=1e-6,
-            epochs=100,
-            warmup_epochs=3,
+            min_lr=5e-7, # 1e-6
+            epochs=12, # 10
+            warmup_epochs=1,
         )
         
         if 'interval' in scheduler_cfg:

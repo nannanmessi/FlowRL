@@ -14,4 +14,4 @@ config:
   latent: False
 
 checkpoint_path: null
-lr: 7e-5 # 6e-4
+lr: 2.5e-5 # 6e-4

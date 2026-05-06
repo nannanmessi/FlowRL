@@ -10,6 +10,7 @@ from tqdm import tqdm
 
 from navsim.common.dataloader import SceneLoader
 from navsim.planning.training.abstract_feature_target_builder import AbstractFeatureBuilder, AbstractTargetBuilder
+from navsim.common.dataloader import SceneLoader, MetricCacheLoader
 
 logger = logging.getLogger(__name__)
 
@@ -54,6 +55,9 @@ class CacheOnlyDataset(torch.utils.data.Dataset):
         else:
             self.log_names = [log_name for log_name in self._cache_path.iterdir()]
 
+        if 'metric' in cache_path:
+            self.metric_cache_loader = MetricCacheLoader(Path(cache_path))
+
         self._feature_builders = feature_builders
         self._target_builders = target_builders
         self._valid_cache_paths: Dict[str, Path] = self._load_valid_caches(
@@ -76,7 +80,7 @@ class CacheOnlyDataset(torch.utils.data.Dataset):
         :param idx: index of sample to load.
         :return: tuple of feature and target dictionary
         """
-        return self._load_scene_with_token(self.tokens[idx])
+        return self._load_scene_with_token(idx)
 
     @staticmethod
     def _load_valid_caches(
@@ -108,14 +112,21 @@ class CacheOnlyDataset(torch.utils.data.Dataset):
 
         return valid_cache_paths
 
-    def _load_scene_with_token(self, token: str) -> Tuple[Dict[str, torch.Tensor], Dict[str, torch.Tensor]]:
+    def _load_scene_with_token(self, idx) -> Tuple[Dict[str, torch.Tensor], Dict[str, torch.Tensor]]:
         """
         Helper method to load sample tensors given token
         :param token: unique string identifier of sample
         :return: tuple of feature and target dictionaries
         """
-
+        token = self.tokens[idx]
         token_path = self._valid_cache_paths[token]
+        if 'training_cache' in str(token_path):
+            pdm_token_path = str(token_path).replace("training_cache", "train_pdm_cache")
+            pdm_token_path_parts = pdm_token_path.split('/')
+            pdm_token_path_parts.insert(-1, 'unknown')
+            pdm_token_path = '/'.join(pdm_token_path_parts) + "/metric_cache.pkl"
+        else:
+            pdm_token_path = token_path
 
         features: Dict[str, torch.Tensor] = {}
         for builder in self._feature_builders:
@@ -129,7 +140,7 @@ class CacheOnlyDataset(torch.utils.data.Dataset):
             data_dict = load_feature_target_from_pickle(data_dict_path)
             targets.update(data_dict)
 
-        return (features, targets)
+        return (features, targets, pdm_token_path, token)
 
 
 class Dataset(torch.utils.data.Dataset):
@@ -286,3 +297,73 @@ class Dataset(torch.utils.data.Dataset):
                 targets.update(builder.compute_targets(scene))
 
         return (features, targets)
+
+class CacheOnlyDatasetTest(torch.utils.data.Dataset):
+    def __init__(
+        self,
+        feature_cache_path: str,
+        metric_cache_path: str,
+        feature_builders: List[AbstractFeatureBuilder],
+        target_builders: List[AbstractTargetBuilder],
+        log_names: Optional[List[str]] = None,
+    ):
+        super().__init__()
+        self._feature_cache_path = Path(feature_cache_path)
+        self._metric_cache_path = Path(metric_cache_path)
+        assert self._feature_cache_path.is_dir(), f"Feature cache path {feature_cache_path} does not exist!"
+        assert self._metric_cache_path.is_dir(), f"Metric cache path {metric_cache_path} does not exist!"
+
+        if log_names is not None:
+            self.log_names = [Path(log_name) for log_name in log_names if (self._feature_cache_path / log_name).is_dir()]
+        else:
+            self.log_names = [log_name for log_name in self._feature_cache_path.iterdir() if log_name.is_dir()]
+
+        self._feature_builders = feature_builders
+        self._target_builders = target_builders
+        self._valid_cache_paths: Dict[str, Path] = self._load_valid_caches()
+        self.tokens = list(self._valid_cache_paths.keys())
+        if not self.tokens:
+            logger.error(f"CacheOnlyDataset: No valid cache found in {feature_cache_path}. Please ensure it was generated correctly.")
+        else:
+            logger.info(f"CacheOnlyDataset: Found {len(self.tokens)} cached scenarios for evaluation.")
+
+    def __len__(self) -> int:
+        return len(self.tokens)
+
+    def __getitem__(self, idx: int) -> Tuple[Dict[str, torch.Tensor], Dict[str, torch.Tensor], Path, str]:
+        token = self.tokens[idx]
+        token_path = self._valid_cache_paths[token]
+
+        features: Dict[str, torch.Tensor] = {}
+        for builder in self._feature_builders:
+            data_dict_path = token_path / (builder.get_unique_name() + ".gz")
+            if data_dict_path.is_file():
+                features.update(load_feature_target_from_pickle(data_dict_path))
+
+        targets: Dict[str, torch.Tensor] = {}
+        for builder in self._target_builders:
+            data_dict_path = token_path / (builder.get_unique_name() + ".gz")
+            if data_dict_path.is_file():
+                targets.update(load_feature_target_from_pickle(data_dict_path))
+
+
+        log_name = token_path.parent.name
+        metric_cache_path = self._metric_cache_path / log_name / "unknown" / token / "metric_cache.pkl"
+        return (features, targets, metric_cache_path, token)
+
+    def _load_valid_caches(self) -> Dict[str, Path]:
+        valid_cache_paths: Dict[str, Path] = {}
+        logger.info("Loading valid caches from disk...")
+        for log_name in tqdm(self.log_names, desc="Checking Cached Logs"):
+            log_path = self._feature_cache_path / log_name
+            for token_path in log_path.iterdir():
+                if not token_path.is_dir(): continue
+
+                found_caches: List[bool] = []
+                for builder in self._feature_builders + self._target_builders:
+                    data_dict_path = token_path / (builder.get_unique_name() + ".gz")
+                    found_caches.append(data_dict_path.is_file())
+
+                if all(found_caches):
+                    valid_cache_paths[token_path.name] = token_path
+        return valid_cache_paths

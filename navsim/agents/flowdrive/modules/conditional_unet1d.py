@@ -55,6 +55,26 @@ class SinusoidalPosEmb(nn.Module):
         emb = torch.cat((emb.sin(), emb.cos()), dim=-1)
         return emb
 
+# zhangshengnan777-start
+class TimestepEmbedder(nn.Module):
+    """
+    Embeds scalar timesteps into vector representations.
+    """
+    def __init__(self, dim, max_period=10):
+        super().__init__()
+        self.dim = dim
+        self.max_period = max_period
+
+    def forward(self, t):
+        half = dim // 2
+        freqs = torch.exp(
+            -math.log(self.max_period) * torch.arange(start=0, end=half, dtype=torch.float32) / half
+        ).to(device=t.device)
+        args = t[:, None].float() * freqs[None]
+        embedding = torch.cat([torch.cos(args), torch.sin(args)], dim=-1)
+        return embedding
+# zhangshengnan777-end
+
 class ConditionalResidualBlock1D(nn.Module):
     def __init__(self, 
             in_channels, 

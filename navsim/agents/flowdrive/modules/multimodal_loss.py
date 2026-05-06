@@ -122,15 +122,10 @@ class LossComputer(nn.Module):
         self.cls_loss_weight = config.trajectory_cls_weight
         self.reg_loss_weight = config.trajectory_reg_weight
     def forward(self, poses_reg, poses_cls, targets, plan_anchor):
-        """
-        pred_traj: (bs, 20, 8, 3)
-        pred_cls: (bs, 20)
-        plan_anchor: (bs,20, 8, 2)
-        targets['trajectory']: (bs, 8, 3)
-        """
         bs, num_mode, ts, d = poses_reg.shape
+        poses_cls = poses_cls.view(bs, num_mode)
         target_traj = targets["trajectory"]
-        dist = torch.linalg.norm(target_traj.unsqueeze(1)[...,:2] - plan_anchor, dim=-1)
+        dist = torch.linalg.norm(target_traj.unsqueeze(1)[...,:2] - poses_reg[...,:2], dim=-1)
         dist = dist.mean(dim=-1)
         mode_idx = torch.argmin(dist, dim=-1)
         cls_target = mode_idx

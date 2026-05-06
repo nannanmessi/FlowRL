@@ -37,3 +37,18 @@ python /home/nannan/FlowRL/navsim/planning/script/run_pdm_score.py \
         experiment_name=flowrl_agent_eval
 ```
 
+## 4. Training_Flow_RL
+```bash
+python /home/nannan/FlowRL/navsim/planning/script/run_training.py \
+        agent=flow_rl_agent \
+        experiment_name=training_flowrl2_agent \
+        train_test_split=navtrain \
+        agent.checkpoint_path=ckpts/epoch_104_step_139650_ckpt \
+        split=trainval \
+        trainer.params.max_epochs=12 \
+        trainer.params.strategy=ddp_find_unused_parameters_true \
+        cache_path="${NAVSIM_EXP_ROOT}/training_cache_v2/" \
+        use_cache_without_dataset=True \
+        force_cache_computation=False
+```
+

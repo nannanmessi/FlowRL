@@ -1,0 +1,30 @@
+{
+    "version": "0.2.0",
+    "configurations": [
+        {
+            "name": "FlowRL Training",
+            "type": "debugpy",
+            "request": "launch",
+            "program": "/home/nannan/FlowRL/navsim/planning/script/run_training.py",
+            "args": [
+                "agent=flow_rl_agent",
+                "experiment_name=training_flowrldrive_agent",
+                "train_test_split=navtrain",
+                "agent.checkpoint_path=ckpts/epoch_104_step_139650_ckpt",
+                "split=trainval",
+                "trainer.params.max_epochs=10",
+                "trainer.params.strategy=ddp_find_unused_parameters_true",
+                "cache_path=${env:NAVSIM_EXP_ROOT}/training_cache_v2/",
+                "use_cache_without_dataset=True",
+                "force_cache_computation=False"
+            ],
+            "env": {
+                "CUDA_VISIBLE_DEVICES": "0",
+            },
+            "python": "/home/nannan/anaconda3/envs/navsim_v2/bin/python",
+            "console": "integratedTerminal",
+            "cwd": "${workspaceFolder}",
+            "justMyCode": false
+        }
+    ]
+}

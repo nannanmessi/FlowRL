@@ -18,6 +18,7 @@ class TransfuserConfig:
     bkb_path: str = "/home/nannan/FlowRL/resnet34/pytorch_model.bin"
     plan_anchor_path: str = "/home/nannan/FlowRL/kmeans_navsim_traj_20.npy"
     eps: float = 1e-3
+    num_groups: int = 4
 
     latent: bool = False
     latent_rad_thresh: float = 4 * np.pi / 9

@@ -33,7 +33,7 @@ python /home/nannan/FlowRL/navsim/planning/script/run_pdm_score.py \
         train_test_split=navtest \
         agent=flow_rl_agent \
         worker=ray_distributed \
-        agent.checkpoint_path=/home/nannan/FlowRL/ckpts/epoch_104_step_139650_ckpt \
-        experiment_name=flowrl_agent_eval
+        agent.checkpoint_path=/home/nannan/FlowRL/ckpts/epoch_99_step_133000_ckpt \
+        experiment_name=fm_agent_eval
 ```
 

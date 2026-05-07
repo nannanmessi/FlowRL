@@ -161,7 +161,7 @@ class LossComputerStart(nn.Module):
         # Combine classification and regression losses
         ret_loss = loss_cls + reg_loss
         return ret_loss
-
+  
 # zhangshengnan777-start
 class LossComputer(nn.Module):
     def __init__(self,config: TransfuserConfig):

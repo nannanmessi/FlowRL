@@ -171,14 +171,26 @@ class LossComputer(nn.Module):
         self.cls_loss_weight = config.trajectory_cls_weight
         self.reg_loss_weight = config.trajectory_reg_weight
     def forward(self, poses_reg, poses_cls, targets, plan_anchor):
-        bs, num_mode, ts, d = poses_reg.shape
-        target_traj = targets["trajectory"]
-        dist = torch.linalg.norm(target_traj.unsqueeze(1)[...,:2] - poses_reg[...,:2], dim=-1)
-        dist = dist.mean(dim=-1)
-        mode_idx = torch.argmin(dist, dim=-1)
-        cls_target = mode_idx
-        mode_idx = mode_idx[...,None,None,None].repeat(1,1,ts,d)
-        best_reg = torch.gather(poses_reg, 1, mode_idx).squeeze(1)
+        """
+        pred_traj: (bs, 80, 8, 3)
+        pred_cls: (bs, 80)
+        plan_anchor: (bs,20, 8, 2)
+        targets['trajectory']: (bs, 8, 3)
+        """
+        bs, num_mode, ts, d = poses_reg.shape # bs,80,8,3
+        target_traj = targets["trajectory"] # bs,8,3
+        dist = torch.linalg.norm(target_traj.unsqueeze(1)[...,:2] - plan_anchor, dim=-1) # bs,20,8
+        dist = dist.mean(dim=-1) # bs,20
+        mode_idx = torch.argmin(dist, dim=-1) # bs
+        poses_reg_group = poses_reg.view(bs, -1, 20, ts, d) # bs,4,20,8,3
+        best_traj_group = poses_reg_group[torch.arange(bs), :, mode_idx] # bs,4,8,3
+        dist_2 = torch.linalg.norm(target_traj.unsqueeze(1)[...,:2] - best_traj_group[...,:2], dim=-1)
+        dist_2 = dist_2.mean(dim=-1)
+        noise_idx = torch.argmin(dist_2, dim=-1)
+        cls_target = mode_idx * 4 + noise_idx
+
+        traj_mode_idx = cls_target[...,None,None,None].repeat(1,1,ts,d)
+        best_reg = torch.gather(poses_reg, 1, traj_mode_idx).squeeze(1)
         # import ipdb; ipdb.set_trace()
         # Calculate cls loss using focal loss
         target_classes_onehot = torch.zeros([bs, num_mode],

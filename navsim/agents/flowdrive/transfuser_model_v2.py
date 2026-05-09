@@ -729,7 +729,7 @@ class TrajectoryHead(nn.Module):
         refine_plan_anchor_repeat = refine_plan_anchor_repeat.view(bs, num_groups * self.ego_fut_mode, *refine_plan_anchor_repeat.shape[3:])
         B, M, P, D = refine_plan_anchor_repeat.shape
         img = self.norm_odo(refine_plan_anchor_repeat) # 64,80,8,2
-        trunc_timesteps = torch.ones((bs,), device=device, dtype=torch.float32) * 0.0
+        trunc_timesteps = torch.ones((bs,), device=device, dtype=torch.float32) * 0.8
         t = trunc_timesteps.view(-1,1,1,1).expand(B, M, P, D)
         alpha_t = t
         sigma_t = 1 - alpha_t
@@ -738,8 +738,8 @@ class TrajectoryHead(nn.Module):
         # zhangshengnan777-end
 
         # zhangshengnan777-start
-        step_size = 0.25
-        time_grid = torch.tensor([0.0, 1.0], device=device)
+        step_size = 0.05
+        time_grid = torch.tensor([0.8, 1.0], device=device)
         time_grid = self.grid_constructor(time_grid, step_size)
         # zhangshengnan777-end
 

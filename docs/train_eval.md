@@ -17,7 +17,7 @@ Before starting training, ensure that you correctly set the `bkb_path` to the pa
 ```bash
 python /home/nannan/FlowRL/navsim/planning/script/run_training.py \
         agent=flow_rl_agent \
-        experiment_name=training_flowrl_agent  \
+        experiment_name=training_fm_agent  \
         train_test_split=navtrain  \
         split=trainval   \
         trainer.params.max_epochs=105 \
@@ -33,7 +33,7 @@ python /home/nannan/FlowRL/navsim/planning/script/run_pdm_score.py \
         train_test_split=navtest \
         agent=flow_rl_agent \
         worker=ray_distributed \
-        agent.checkpoint_path=/home/nannan/FlowRL/ckpts/epoch_99_step_133000_ckpt \
+        agent.checkpoint_path=/home/nannan/FlowRL/ckpts/epoch_104_step_139650_ckpt_loss_fix \
         experiment_name=fm_agent_eval
 ```
 

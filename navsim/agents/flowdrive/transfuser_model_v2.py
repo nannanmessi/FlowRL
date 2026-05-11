@@ -268,6 +268,9 @@ class V2TransfuserModel(nn.Module):
             pred['sub_rewards'] = old_pred['sub_rewards']
         output.update(pred)
 
+        # trajectory = self._trajectory_head(trajectory_query,agents_query,cross_bev_feature,bev_spatial_shape,status_encoding[:, None],status_feature, camera_feature,targets=targets,global_img=None,eta=eta,old_pred=None,metric_cache=metric_cache,cal_pdm=cal_pdm,token=token)
+        # output.update(trajectory)
+
         agents = self._agent_head(agents_query)
         output.update(agents)
 
@@ -1223,6 +1226,7 @@ class TrajectoryHead(nn.Module):
         }
 
         return {"trajectory": best_reg, "loss": trajectory_loss, "reward": reward_group.mean(),'sub_rewards':sub_scores_mean,"all_diffusion_output":all_diffusion_output,"log_probs":all_log_probs}
+        # return {"trajectory": best_reg}
 
 
     def bezier_xyyaw(self, xy8: torch.Tensor) -> torch.Tensor:

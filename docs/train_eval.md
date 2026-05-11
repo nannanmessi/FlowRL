@@ -34,7 +34,7 @@ python /home/nannan/FlowRL/navsim/planning/script/run_pdm_score.py \
         agent=flow_rl_agent \
         worker=ray_distributed \
         agent.checkpoint_path=/home/nannan/FlowRL/ckpts/flowrl_epoch_9_step_13300_ckpt \
-        experiment_name=flowrl_agent_eval
+        experiment_name=flowrl2_agent_eval
 ```
 
 ## 4. Training_Flow_RL
@@ -45,7 +45,7 @@ python /home/nannan/FlowRL/navsim/planning/script/run_training.py \
         train_test_split=navtrain \
         agent.checkpoint_path=ckpts/epoch_104_step_139650_ckpt_loss_fix \
         split=trainval \
-        trainer.params.max_epochs=12 \
+        trainer.params.max_epochs=10 \
         trainer.params.strategy=ddp_find_unused_parameters_true \
         cache_path="${NAVSIM_EXP_ROOT}/training_cache_v2/" \
         use_cache_without_dataset=True \

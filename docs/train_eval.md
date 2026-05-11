@@ -33,7 +33,7 @@ python /home/nannan/FlowRL/navsim/planning/script/run_pdm_score.py \
         train_test_split=navtest \
         agent=flow_rl_agent \
         worker=ray_distributed \
-        agent.checkpoint_path=/home/nannan/FlowRL/ckpts/epoch_104_step_139650_ckpt \
+        agent.checkpoint_path=/home/nannan/FlowRL/ckpts/flowrl_epoch_9_step_13300_ckpt \
         experiment_name=flowrl_agent_eval
 ```
 
@@ -43,7 +43,7 @@ python /home/nannan/FlowRL/navsim/planning/script/run_training.py \
         agent=flow_rl_agent \
         experiment_name=training_flowrl2_agent \
         train_test_split=navtrain \
-        agent.checkpoint_path=ckpts/epoch_104_step_139650_ckpt \
+        agent.checkpoint_path=ckpts/epoch_104_step_139650_ckpt_loss_fix \
         split=trainval \
         trainer.params.max_epochs=12 \
         trainer.params.strategy=ddp_find_unused_parameters_true \

@@ -115,7 +115,7 @@ class TransfuserAgent(AbstractAgent):
 
     def forward(self, features: Dict[str, torch.Tensor], targets: Dict[str, torch.Tensor]=None, metric_cache=None, token=None) -> Dict[str, torch.Tensor]:
         """Inherited, see superclass."""
-        return self._transfuser_model(features, targets=targets, eta=0.3, metric_cache=metric_cache, cal_pdm=True, token=token)
+        return self._transfuser_model(features, targets=targets, eta=0.5, metric_cache=metric_cache, cal_pdm=True, token=token)
 
     def compute_loss(
         self,

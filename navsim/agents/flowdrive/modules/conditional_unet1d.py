@@ -66,7 +66,7 @@ class TimestepEmbedder(nn.Module):
         self.max_period = max_period
 
     def forward(self, t):
-        half = dim // 2
+        half = self.dim // 2
         freqs = torch.exp(
             -math.log(self.max_period) * torch.arange(start=0, end=half, dtype=torch.float32) / half
         ).to(device=t.device)

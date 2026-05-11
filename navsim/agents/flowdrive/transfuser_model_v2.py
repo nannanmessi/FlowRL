@@ -222,7 +222,7 @@ class V2TransfuserModel(nn.Module):
         )
 
 
-    def forward(self, features: Dict[str, torch.Tensor], targets: Dict[str, torch.Tensor]=None, eta=0.3, metric_cache=None, cal_pdm=True, token=None) -> Dict[str, torch.Tensor]:
+    def forward(self, features: Dict[str, torch.Tensor], targets: Dict[str, torch.Tensor]=None, eta=0.5, metric_cache=None, cal_pdm=True, token=None) -> Dict[str, torch.Tensor]:
         """Torch module forward pass."""
 
         camera_feature: torch.Tensor = features["camera_feature"]
@@ -320,7 +320,7 @@ class DiffMotionPlanningRefinementModule(nn.Module):
         self,
         embed_dims=256,
         ego_fut_ts=8,
-        ego_fut_mode=20,
+        ego_fut_mode=80,
         if_zeroinit_reg=True,
     ):
         super(DiffMotionPlanningRefinementModule, self).__init__()
@@ -443,7 +443,7 @@ class CustomTransformerDecoderLayer(nn.Module):
         self.task_decoder = DiffMotionPlanningRefinementModule(
             embed_dims=config.tf_d_model,
             ego_fut_ts=num_poses,
-            ego_fut_mode=20,
+            ego_fut_mode=80,
         )
 
     def forward(self, 
@@ -790,7 +790,7 @@ class TrajectoryHead(nn.Module):
         t: Union[float, torch.FloatTensor],
         dt: torch.FloatTensor,
         sample: torch.FloatTensor,
-        noise_level: float = 0.1, # TODO：多做实验看看设置多少效果比较好
+        noise_level: float = 0.0, # TODO：多做实验看看设置多少效果比较好
         generator: Optional[torch.Generator] = None,
         return_sqrt_dt: Optional[bool] = False,
     ):
@@ -816,7 +816,7 @@ class TrajectoryHead(nn.Module):
             log_prob = log_prob.sum(dim=(-2, -1))
         else:
             prev_sample = prev_sample_mean
-            log_prob = torch.ones(
+            log_prob = torch.zeros(
                 sample.shape[0], sample.shape[1],
                 device=sample.device, dtype=sample.dtype
             )
@@ -861,17 +861,17 @@ class TrajectoryHead(nn.Module):
         traj_anchor_feature = self.refine_anchor_encoder(traj_anchor_pos_embed) # 64,20,256
         traj_anchor_feature = traj_anchor_feature.view(bs,self.ego_fut_mode,-1) # 64,20,256
         refine_plan_anchor = self.refine_anchor_decoder(traj_anchor_feature, plan_anchor, bev_feature, bev_spatial_shape, agents_query, ego_query, status_encoding,global_img) # 64,20,8,2
-        B, M, P, D = refine_plan_anchor.shape # 64,20,8,2
         num_groups = self.num_groups
         # zhangshengnan777-end
 
         # zhangshengnan777-start
         # 2. add noise to the refine plan anchor
-        refine_plan_anchor = refine_plan_anchor.unsqueeze(1).repeat(1, num_groups, 1, 1, 1) # 64,4,20,8,2
-        refine_plan_anchor = refine_plan_anchor.view(bs, num_groups * self.ego_fut_mode, *refine_plan_anchor.shape[3:]) # 64,80,8,2
-        diffusion_output = self.norm_odo(refine_plan_anchor) # 64,80,8,2
+        refine_plan_anchor_repeat = refine_plan_anchor.unsqueeze(1).repeat(1, num_groups, 1, 1, 1) # 64,4,20,8,2
+        refine_plan_anchor_repeat = refine_plan_anchor_repeat.view(bs, num_groups * self.ego_fut_mode, *refine_plan_anchor_repeat.shape[3:]) # 64,80,8,2
+        B, M, P, D = refine_plan_anchor_repeat.shape # 64,20,8,2
+        diffusion_output = self.norm_odo(refine_plan_anchor_repeat) # 64,80,8,2
         trunc_timesteps = torch.ones((bs,), device=device, dtype=torch.long) * 0.2
-        t = trunc_timesteps.view(-1,1,1,1).expand(B, num_groups * self.ego_fut_mode, P, D)
+        t = trunc_timesteps.view(-1,1,1,1).expand(B, M, P, D)
         alpha_t = t
         sigma_t = 1 - alpha_t
         noise = torch.randn_like(diffusion_output, device=device)
@@ -879,9 +879,9 @@ class TrajectoryHead(nn.Module):
         # zhangshengnan777-end
 
         # zhangshengnan777-start
-        step_size = 0.2
+        step_size = 0.05
         step_num = 4
-        time_grid = torch.tensor([0.2, 1.0], device=device)
+        time_grid = torch.tensor([0.8, 1.0], device=device)
         time_grid = self.grid_constructor(time_grid, step_size)
         # zhangshengnan777-end
 
@@ -1033,9 +1033,9 @@ class TrajectoryHead(nn.Module):
         # zhangshengnan777-end
 
         # zhangshengnan777-start
-        step_size = 0.2
+        step_size = 0.05
         step_num = 4
-        time_grid = torch.tensor([0.2, 1.0], device=device)
+        time_grid = torch.tensor([0.8, 1.0], device=device)
         time_grid = self.grid_constructor(time_grid, step_size)
         # zhangshengnan777-end
 
@@ -1113,7 +1113,7 @@ class TrajectoryHead(nn.Module):
 
         il_weight = torch.where(has_positive == 0,
                                 torch.tensor(1.0, device=RL_loss_b.device),
-                                torch.tensor(0.1, device=RL_loss_b.device))
+                                torch.tensor(0.5, device=RL_loss_b.device))
         loss_b = RL_loss_b + il_weight * (IL_loss_b + refine_anchor_loss)
         loss = loss_b.mean()
         return {"loss": loss}
@@ -1131,17 +1131,17 @@ class TrajectoryHead(nn.Module):
         traj_anchor_feature = self.refine_anchor_encoder(traj_anchor_pos_embed) # 64,20,256
         traj_anchor_feature = traj_anchor_feature.view(bs,self.ego_fut_mode,-1) # 64,20,256
         refine_plan_anchor = self.refine_anchor_decoder(traj_anchor_feature, plan_anchor, bev_feature, bev_spatial_shape, agents_query, ego_query, status_encoding,global_img) # 64,20,8,2
-        B, M, P, D = refine_plan_anchor.shape # 64,20,8,2
         num_groups = self.num_groups
         # zhangshengnan777-end
 
         # zhangshengnan777-start
         # 2. add noise to the refine plan anchor
-        refine_plan_anchor = refine_plan_anchor.unsqueeze(1).repeat(1, num_groups, 1, 1, 1) # 64,4,20,8,2
-        refine_plan_anchor = refine_plan_anchor.view(bs, num_groups * self.ego_fut_mode, *refine_plan_anchor.shape[3:]) # 64,80,8,2
-        diffusion_output = self.norm_odo(refine_plan_anchor) # 64,80,8,2
-        trunc_timesteps = torch.ones((bs,), device=device, dtype=torch.long) * 0.2
-        t = trunc_timesteps.view(-1,1,1,1).expand(B, num_groups * self.ego_fut_mode, P, D)
+        refine_plan_anchor_repeat = refine_plan_anchor.unsqueeze(1).repeat(1, num_groups, 1, 1, 1) # 64,4,20,8,2
+        refine_plan_anchor_repeat = refine_plan_anchor_repeat.view(bs, num_groups * self.ego_fut_mode, *refine_plan_anchor_repeat.shape[3:]) # 64,80,8,2
+        B, M, P, D = refine_plan_anchor_repeat.shape # 64,80,8,2
+        diffusion_output = self.norm_odo(refine_plan_anchor_repeat) # 64,80,8,2
+        trunc_timesteps = torch.ones((bs,), device=device, dtype=torch.long) * 0.8
+        t = trunc_timesteps.view(-1,1,1,1).expand(B, M, P, D)
         alpha_t = t
         sigma_t = 1 - alpha_t
         noise = torch.randn_like(diffusion_output, device=device)
@@ -1149,12 +1149,14 @@ class TrajectoryHead(nn.Module):
         # zhangshengnan777-end
 
         # zhangshengnan777-start
-        step_size = 0.2
+        step_size = 0.05
         step_num = 4
-        time_grid = torch.tensor([0.2, 1.0], device=device)
+        time_grid = torch.tensor([0.8, 1.0], device=device)
         time_grid = self.grid_constructor(time_grid, step_size)
         # zhangshengnan777-end
 
+        all_diffusion_output = [diffusion_output]
+        all_log_probs = []
         ego_fut_mode = diffusion_output.shape[1]
 
         for t0, t1 in zip(time_grid[:-1], time_grid[1:]):
@@ -1176,7 +1178,7 @@ class TrajectoryHead(nn.Module):
                 timesteps = timesteps[None].to(diffusion_output.device)
             
             # 3. embed the timesteps
-            timesteps = timesteps.expand(img.shape[0])
+            timesteps = timesteps.expand(diffusion_output.shape[0])
             time_embed = self.time_mlp(timesteps)
             time_embed = time_embed.view(bs,1,-1)
 
@@ -1187,7 +1189,7 @@ class TrajectoryHead(nn.Module):
             x_start = poses_reg[...,:2]
             x_start = self.norm_odo(x_start)
             d_x, v = self.generate_func(t0, dt, t1, x_start, diffusion_output)
-            prev_sample, _, _, _ = self.flow_sde_step_with_logprob(
+            prev_sample, log_prob, _, _ = self.flow_sde_step_with_logprob(
                 model_output=v,
                 t=t0,
                 dt=dt,
@@ -1195,6 +1197,8 @@ class TrajectoryHead(nn.Module):
                 noise_level=0.0,
             )
             diffusion_output = prev_sample
+            all_diffusion_output.append(diffusion_output)
+            all_log_probs.append(log_prob)
 
         denorm_poses_reg = self.denorm_odo(diffusion_output) # bs,80,8,2
         denorm_poses_reg_head = self.bezier_xyyaw(denorm_poses_reg)
@@ -1202,7 +1206,23 @@ class TrajectoryHead(nn.Module):
         mode_idx = poses_cls.argmax(dim=-1)
         mode_idx = mode_idx[...,None,None,None].repeat(1,1,self._num_poses,3)
         best_reg = torch.gather(denorm_poses_reg_head, 1, mode_idx).squeeze(1)
-        return {"trajectory": best_reg}
+
+        all_diffusion_output = torch.stack(all_diffusion_output, dim=-1) # BG N step_num
+        all_log_probs = torch.stack(all_log_probs, dim=-1) # BG N step_num
+        reward_group, metric_cache, sub_rewards_group = self.get_pdm_score_para(denorm_poses_reg_head, metric_cache)
+        reward_group = reward_group.max(dim=-1)[0]
+        trajectory_loss = self.loss_computer(poses_reg, poses_cls, targets, plan_anchor)
+        keys = sub_rewards_group[0].keys()
+        sub_rewards_group = {
+            k: np.vstack([d[k] for d in sub_rewards_group])    # 形状 (B, 1)
+            for k in keys
+        }
+        sub_scores_mean = {
+            k: v.mean().item()    # .item() 把 0-D ndarray 转成 Python float
+            for k, v in sub_rewards_group.items()
+        }
+
+        return {"trajectory": best_reg, "loss": trajectory_loss, "reward": reward_group.mean(),'sub_rewards':sub_scores_mean,"all_diffusion_output":all_diffusion_output,"log_probs":all_log_probs}
 
 
     def bezier_xyyaw(self, xy8: torch.Tensor) -> torch.Tensor:

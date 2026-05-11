@@ -30,7 +30,7 @@ dataloader:
 trainer:
   params:
     max_epochs: 100  # maximum number of training epochs
-    check_val_every_n_epoch: 1  # run validation set every n training epochs
+    check_val_every_n_epoch: 2  # run validation set every n training epochs
     val_check_interval: 1.0  # [%] run validation set every X% of training set
 
     limit_train_batches: 1.0  # how much of training dataset to check (float = fraction, int = num_batches)
@@ -41,7 +41,7 @@ trainer:
     precision: 16-mixed  # floating point precision
     num_nodes: 1  # Number of nodes used for training
 
-    num_sanity_val_steps: 0  # number of validation steps to run before training begins
+    num_sanity_val_steps: 1  # number of validation steps to run before training begins
     fast_dev_run: false  # runs 1 batch of train/val/test for sanity
 
     accumulate_grad_batches: 1  # accumulates gradients every n batches

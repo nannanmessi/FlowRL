@@ -10,7 +10,7 @@
                 "agent=flow_rl_agent",
                 "experiment_name=training_flowrldrive_agent",
                 "train_test_split=navtrain",
-                "agent.checkpoint_path=ckpts/epoch_104_step_139650_ckpt",
+                "agent.checkpoint_path=ckpts/epoch_104_step_139650_ckpt_loss_fix",
                 "split=trainval",
                 "trainer.params.max_epochs=10",
                 "trainer.params.strategy=ddp_find_unused_parameters_true",

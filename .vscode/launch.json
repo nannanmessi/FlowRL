@@ -8,7 +8,7 @@
             "program": "/home/nannan/FlowRL/navsim/planning/script/run_training.py",
             "args": [
                 "agent=flow_rl_agent",
-                "experiment_name=training_flowrldrive_agent",
+                "experiment_name=training_flowrldrive_agent_cps_sde",
                 "train_test_split=navtrain",
                 "agent.checkpoint_path=ckpts/epoch_104_step_139650_ckpt_loss_fix",
                 "split=trainval",

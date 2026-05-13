@@ -789,13 +789,14 @@ class TrajectoryHead(nn.Module):
     # zhangshengnan777-start
     def flow_sde_step_with_logprob(
         self,
-        model_output: torch.FloatTensor,  # 速度张量 (B, M, P, 2)
+        model_output: torch.FloatTensor,  # 速度场 (B, M, P, 2)
         t: Union[float, torch.FloatTensor],
         dt: torch.FloatTensor,
         sample: torch.FloatTensor,
         noise_level: float = 0.0, # TODO：多做实验看看设置多少效果比较好
         generator: Optional[torch.Generator] = None,
         return_sqrt_dt: Optional[bool] = False,
+        sde_type: Optional[str] = 'cps',
     ):
         model_output = model_output.float()
         sample = sample.float()
@@ -804,25 +805,44 @@ class TrajectoryHead(nn.Module):
             t = t.expand(sample.shape[0])
         t = t.view(-1, 1, 1, 1).expand(sample.shape[0], sample.shape[1], sample.shape[2], 1)
         sigma = 1 - t  # sigma ∈ (0.2, 0.8)
-        std_dev_t = torch.sqrt(sigma / (1 - sigma)) * noise_level
-        
-        prev_sample_mean = sample * (1 + std_dev_t**2/(2*sigma)*(dt)) + model_output * (1 + std_dev_t**2*(1-sigma)/(2*sigma))*(dt)
-        
-        if noise_level > 1e-6:
-            variance_noise = torch.randn(sample.shape, generator=generator, device=sample.device, dtype=sample.dtype)
-            prev_sample = prev_sample_mean + std_dev_t * torch.sqrt(dt) * variance_noise
-            log_prob = (
-                -((prev_sample.detach() - prev_sample_mean) ** 2) / (2 * (std_dev_t * torch.sqrt(dt))**2)
-                - torch.log(std_dev_t * torch.sqrt(dt))
-                - torch.log(torch.sqrt(2 * torch.tensor(math.pi, device=sample.device)))
-            )
-            log_prob = log_prob.sum(dim=(-2, -1))
-        else:
-            prev_sample = prev_sample_mean
-            log_prob = torch.zeros(
-                sample.shape[0], sample.shape[1],
-                device=sample.device, dtype=sample.dtype
-            )
+
+        if sde_type == 'sde':
+            std_dev_t = torch.sqrt(sigma / (1 - sigma)) * noise_level
+            prev_sample_mean = sample * (1 + std_dev_t**2/(2*sigma)*(dt)) + model_output * (1 + std_dev_t**2*(1-sigma)/(2*sigma))*(dt)
+            if noise_level > 1e-6:
+                variance_noise = torch.randn(sample.shape, generator=generator, device=sample.device, dtype=sample.dtype)
+                prev_sample = prev_sample_mean + std_dev_t * torch.sqrt(dt) * variance_noise
+                log_prob = (
+                    -((prev_sample.detach() - prev_sample_mean) ** 2) / (2 * (std_dev_t * torch.sqrt(dt))**2)
+                    - torch.log(std_dev_t * torch.sqrt(dt))
+                    - torch.log(torch.sqrt(2 * torch.tensor(math.pi, device=sample.device)))
+                )
+                log_prob = log_prob.sum(dim=(-2, -1))
+            else:
+                prev_sample = prev_sample_mean
+                log_prob = torch.zeros(
+                    sample.shape[0], sample.shape[1],
+                    device=sample.device, dtype=sample.dtype
+                )
+
+        elif sde_type == 'cps':
+            sigma_prev = sigma - dt
+            std_dev_t = sigma_prev  * math.sin(noise_level * math.pi / 2)
+            pred_original_sample = sample + sigma * model_output
+            noise_estimate = sample - model_output * (1 - sigma)
+            prev_sample_mean = pred_original_sample * (1 - sigma_prev) + noise_estimate * torch.sqrt(sigma_prev**2 - std_dev_t**2)
+            if noise_level > 1e-6:
+                variance_noise = torch.randn(sample.shape, generator=generator, device=sample.device, dtype=sample.dtype)
+                prev_sample = prev_sample_mean + std_dev_t * variance_noise
+                log_prob = -((prev_sample.detach() - prev_sample_mean) ** 2)
+                log_prob = log_prob.sum(dim=(-2, -1))
+            else:
+                prev_sample = prev_sample_mean
+                log_prob = torch.zeros(
+                    sample.shape[0], sample.shape[1],
+                    device=sample.device, dtype=sample.dtype
+                )
+
         
         return prev_sample, log_prob, prev_sample_mean, std_dev_t
     # zhangshengnan777-end

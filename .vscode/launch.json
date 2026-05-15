@@ -1,0 +1,29 @@
+{
+    "version": "0.2.0",
+    "configurations": [
+        {
+            "name": "DiffusionDrive",
+            "type": "debugpy",
+            "request": "launch",
+            "program": "/home/nannan/FlowRL/navsim/planning/script/run_training.py",
+            "args": [
+                "agent=flow_rl_agent",
+                "experiment_name=training_flow_matching_agent",
+                "train_test_split=navtrain",
+                "split=trainval",
+                "trainer.params.max_epochs=100",
+                "cache_path=${env:NAVSIM_EXP_ROOT}/training_cache/",
+                "use_cache_without_dataset=True",
+                "force_cache_computation=False"
+            ],
+            "env": {
+                "CUDA_VISIBLE_DEVICES": "0",
+                "NAVSIM_EXP_ROOT": "/home/nannan/navsim_workspace/exp",
+            },
+            "python": "/home/nannan/anaconda3/envs/navsim/bin/python",
+            "console": "integratedTerminal",
+            "cwd": "${workspaceFolder}",
+            "justMyCode": false
+        }
+    ]
+}
